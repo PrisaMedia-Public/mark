@@ -1,0 +1,44 @@
+name: Mirror Mark v17.5.0
+
+on:
+  push:
+    branches: [ops/mark-v17.5.0-ghcr]
+
+permissions: {}
+
+jobs:
+  mirror:
+    if: github.repository == 'PrisaMedia-Public/mark'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      packages: write
+    env:
+      IMAGE: ghcr.io/prisamedia-public/mark:v17.5.0
+      DIGEST: sha256:fe47c52b71c1bba9de9425fac5cd2a2573983565fc91ab155f49594784453d38
+    steps:
+      - name: Copy and verify the OCI index
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          export DOCKER_CONFIG="$(mktemp -d)"
+          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          unset GHCR_TOKEN
+          if inspect=$(docker buildx imagetools inspect "$IMAGE" 2>&1); then
+            actual=$(awk '/^Digest:/{print $2}' <<< "$inspect")
+            if [[ "$actual" != "$DIGEST" ]]; then
+              echo "::error::The destination tag already exists with a different digest."
+              exit 1
+            fi
+          elif [[ "$inspect" == *'not found'* || "$inspect" == *MANIFEST_UNKNOWN* ]]; then
+            docker buildx imagetools create --tag "$IMAGE" "docker.io/kovetskiy/mark@$DIGEST"
+          else
+            printf '%s\n' "$inspect" >&2
+            exit 1
+          fi
+          actual=$(docker buildx imagetools inspect "$IMAGE" | awk '/^Digest:/{print $2}')
+          test "$actual" = "$DIGEST"
+          printf 'Verified: %s@%s\n' "$IMAGE" "$actual"
